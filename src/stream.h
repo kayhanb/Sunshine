@@ -106,5 +106,25 @@ namespace stream {
      * @return Applied bitrate, 0 when the client has no running session.
      */
     int set_bitrate(std::string_view client_name, int kbps);
+
+    /**
+     * @brief Result of a client's request to draw the mouse cursor itself.
+     */
+    struct client_cursor_t {
+      bool found;  ///< Whether the client has a running session.
+      bool captured;  ///< Whether the captured video still contains the cursor.
+    };
+
+    /**
+     * @brief Tell whether a client draws the mouse cursor itself.
+     *
+     * All sessions share one capture, so the cursor is left out of the video only while every
+     * running session draws its own. A session that joins later brings it back until it opts in.
+     *
+     * @param client_name Name the client paired with.
+     * @param client_draws Whether the client draws the cursor.
+     * @return Whether the client was found and whether the video still contains the cursor.
+     */
+    client_cursor_t set_client_cursor(std::string_view client_name, bool client_draws);
   }  // namespace session
 }  // namespace stream

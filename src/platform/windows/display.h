@@ -655,6 +655,7 @@ namespace platf::dxgi {
 
     duplication_t dup;  ///< Desktop Duplication session used to acquire frames.
     cursor_t cursor;  ///< Cursor.
+    bool cursor_blended = false;  ///< Whether the last image contains the cursor.
   };
 
   /**

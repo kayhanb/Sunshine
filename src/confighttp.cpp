@@ -1932,6 +1932,51 @@ namespace confighttp {
   }
 
   /**
+   * @brief Tell whether a client draws the mouse cursor itself during its running stream.
+   *
+   * The captured video leaves the cursor out while every running session draws its own.
+   * Clients repeat the request during the stream to learn when that changes.
+   *
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * @api_examples{/api/session/cursor|:| POST|:| {"name":"My PC","client_draws":true}}
+   */
+  void setSessionCursor(const resp_https_t &response, const req_https_t &request) {
+    if (!check_content_type(response, request, "application/json")) {
+      return;
+    }
+    if (!authenticate(response, request)) {
+      return;
+    }
+
+    std::string client_id = get_client_id(request);
+    if (!validate_csrf_token(response, request, client_id)) {
+      return;
+    }
+
+    std::stringstream ss;
+    ss << request->content.rdbuf();
+    try {
+      nlohmann::json input_tree = nlohmann::json::parse(ss);
+      const std::string name = input_tree.value("name", "");
+      if (!nvhttp::is_valid_pairing_name(name)) {
+        bad_request(response, request, "Client name must contain between 1 and 128 bytes");
+        return;
+      }
+
+      const auto result = stream::session::set_client_cursor(name, input_tree.value("client_draws", false));
+      nlohmann::json output_tree;
+      output_tree["status"] = result.found;
+      output_tree["captured"] = result.captured;
+      send_response(response, output_tree);
+    } catch (std::exception &e) {
+      BOOST_LOG(warning) << "SetSessionCursor: "sv << e.what();
+      bad_request(response, request, e.what());
+    }
+  }
+
+  /**
    * @brief Reset the display device persistence.
    * @param response The HTTP response object.
    * @param request The HTTP request object.
@@ -2425,6 +2470,7 @@ namespace confighttp {
     server.resource["^/api/pin$"]["GET"] = getPendingPairings;
     server.resource["^/api/pin$"]["POST"] = savePin;
     server.resource["^/api/session/bitrate$"]["POST"] = setSessionBitrate;
+    server.resource["^/api/session/cursor$"]["POST"] = setSessionCursor;
     server.resource["^/api/logs$"]["GET"] = getLogs;
     server.resource["^/api/reset-display-device-persistence$"]["POST"] = resetDisplayDevicePersistence;
     server.resource["^/api/reset-portal-token$"]["POST"] = resetPortalToken;

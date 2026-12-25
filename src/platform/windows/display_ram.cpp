@@ -251,6 +251,12 @@ namespace platf::dxgi {
       cursor.visible = frame_info.PointerPosition.Visible;
     }
 
+    // With the cursor left out of the video a pointer move changes nothing in the image: it must
+    // not take the slot of the next real frame. One more image is sent if the last one has the cursor.
+    if (!frame_update_flag && !cursor_visible && !cursor_blended) {
+      return capture_e::timeout;
+    }
+
     if (frame_update_flag) {
       {
         texture2d_t src {};
@@ -341,7 +347,8 @@ namespace platf::dxgi {
       img_info.pData = nullptr;
     }
 
-    if (cursor_visible && cursor.visible) {
+    cursor_blended = cursor_visible && cursor.visible;
+    if (cursor_blended) {
       blend_cursor(cursor, *img);
     }
 

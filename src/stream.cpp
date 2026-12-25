@@ -558,7 +558,8 @@ namespace stream {
     std::uint64_t input_permission_generation = 0;  ///< Generation at which input_permission was last read.
     bool input_permission = true;  ///< Cached per-client input permission; refreshed when the generation moves.
     std::string input_session_id;  ///< Stable client identity used to retain input devices across resume.
-    std::string client_name;  ///< Name the client paired with (adaptive bitrate addresses sessions by it).
+    std::string client_name;  ///< Name the client paired with (the session endpoints address sessions by it).
+    bool draws_cursor = false;  ///< Whether the client draws the mouse cursor itself; guarded by addressable_sessions.
 
     safe::mail_raw_t::event_t<bool> shutdown_event;  ///< Event raised when the stream should shut down.
     safe::signal_t controlEnd;  ///< Signal raised when the control channel exits.
@@ -2208,12 +2209,44 @@ namespace stream {
 
   namespace session {
     /**
-     * @brief Running sessions that accept a bitrate change.
+     * @brief Running sessions the web UI can address by client name.
      *
      * Kept apart from the control server's list so the web UI can reach a session without
      * holding a broadcast reference, which would start the broadcast threads.
      */
-    static sync_util::sync_t<std::vector<session_t *>> bitrate_sessions;
+    static sync_util::sync_t<std::vector<session_t *>> addressable_sessions;
+
+    /**
+     * @brief Leave the cursor out of the captured video while every running session draws its own.
+     *
+     * The flag is written only when that condition changes, so the keyboard shortcut keeps
+     * working for clients that never opt in. Call with addressable_sessions locked.
+     */
+    static void update_captured_cursor() {
+      static bool left_out = false;
+      const bool leave_out = !addressable_sessions->empty() && std::ranges::all_of(*addressable_sessions, [](const session_t *session) {
+        return session->draws_cursor;
+      });
+      if (leave_out != left_out) {
+        left_out = leave_out;
+        display_cursor = !leave_out;
+        BOOST_LOG(info) << "Mouse cursor "sv << (leave_out ? "left out of"sv : "included in"sv) << " the video"sv;
+      }
+    }
+
+    client_cursor_t set_client_cursor(std::string_view client_name, bool client_draws) {
+      client_cursor_t result {false, true};
+      auto lg = addressable_sessions.lock();
+      for (auto *session : *addressable_sessions) {
+        if (session->client_name == client_name) {
+          session->draws_cursor = client_draws;
+          result.found = true;
+        }
+      }
+      update_captured_cursor();
+      result.captured = display_cursor;
+      return result;
+    }
 
     /**
      * @brief Lowest bitrate a session can be lowered to.
@@ -2222,8 +2255,8 @@ namespace stream {
 
     int set_bitrate(std::string_view client_name, int kbps) {
       int applied = 0;
-      auto lg = bitrate_sessions.lock();
-      for (auto *session : *bitrate_sessions) {
+      auto lg = addressable_sessions.lock();
+      for (auto *session : *addressable_sessions) {
         if (session->client_name != client_name || session->state.load(std::memory_order_relaxed) != state_e::RUNNING) {
           continue;
         }
@@ -2258,8 +2291,9 @@ namespace stream {
     void stop(session_t &session) {
       while_starting_do_nothing(session.state);
       {
-        auto lg = bitrate_sessions.lock();
-        std::erase(*bitrate_sessions, &session);
+        auto lg = addressable_sessions.lock();
+        std::erase(*addressable_sessions, &session);
+        update_captured_cursor();
       }
       auto expected = state_e::RUNNING;
       auto already_stopping = !session.state.compare_exchange_strong(expected, state_e::STOPPING);
@@ -2355,8 +2389,9 @@ namespace stream {
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
       {
-        auto lg = bitrate_sessions.lock();
-        bitrate_sessions->push_back(&session);
+        auto lg = addressable_sessions.lock();
+        addressable_sessions->push_back(&session);
+        update_captured_cursor();
       }
 
       // If this is the first session, invoke the platform callbacks
